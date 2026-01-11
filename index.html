@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>暖心財務管家</title>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --bg: #fffdf9; --pink: #fff0f3; --purple: #f8effb; --yellow: #fff9e6;
+            --text: #5d4037; --accent: #ffb7b2; --safe: #c5e1a5; --warn: #ef9a9a;
+        }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 12px; line-height: 1.4; }
+        .card { background: white; border-radius: 18px; padding: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.03); margin-bottom: 15px; border: 1px solid var(--pink); }
+        h2 { font-size: 1.1rem; color: #ad1457; margin: 0 0 12px 0; border-left: 5px solid var(--accent); padding-left: 8px; }
+        
+        input, select { padding: 12px; border: 1px solid #ffe0e0; border-radius: 10px; width: 100%; box-sizing: border-box; font-size: 16px; background: #fff; margin-bottom: 5px; }
+        .num-input { text-align: right; color: #2c3e50; font-weight: 600; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 5px; }
+        th { background: var(--purple); font-size: 12px; padding: 8px 4px; border-radius: 6px; }
+        td { padding: 8px 2px; border-bottom: 1px solid #fef3f5; }
+
+        .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+        button { padding: 14px; border: none; border-radius: 14px; font-weight: bold; cursor: pointer; background: var(--accent); color: var(--text); }
+        .btn-add { background: var(--safe); font-size: 13px; padding: 8px 15px; margin-top: 8px; width: auto; }
+        
+        .progress-box { background: #f0f0f0; border-radius: 20px; height: 22px; margin: 15px 0; overflow: hidden; position: relative; }
+        .progress-bar { background: linear-gradient(90deg, #ffb7b2, #e1bee7); height: 100%; width: 0%; transition: 0.6s cubic-bezier(0.1, 0, 0.3, 1); }
+        .progress-text { position: absolute; width: 100%; text-align: center; font-size: 12px; line-height: 22px; font-weight: bold; }
+
+        .summary-box { background: var(--yellow); padding: 15px; border-radius: 12px; font-weight: bold; margin-top: 15px; border: 1px dashed var(--accent); }
+        .page { display: none; animation: fadeIn 0.3s ease; }
+        .active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+
+<div id="homePage" class="page active">
+    <div class="card" style="background: linear-gradient(135deg, var(--pink), #ffffff);">
+        <h2>📅 記帳月份</h2>
+        <input type="month" id="globalMonth" onchange="initData()">
+    </div>
+
+    <div class="card">
+        <h2>🎯 儲蓄總目標</h2>
+        <input type="text" id="targetTotal" class="num-input" placeholder="輸入年度目標" oninput="handleMoneyInput(this)">
+        <div class="progress-box">
+            <div id="mainProgress" class="progress-bar"></div>
+            <div id="progressText" class="progress-text">達成率: 0%</div>
+        </div>
+    </div>
+
+    <div class="btn-grid">
+        <button onclick="switchPage('budgetPage')" style="background: var(--pink);">📊 預算規劃</button>
+        <button onclick="switchPage('actualPage')" style="background: var(--pink);">💰 實際對照</button>
+        <button onclick="switchPage('investPage')" style="background: var(--purple);">📈 投資管理</button>
+        <button onclick="switchPage('reportPage')" style="background: var(--yellow);">🏆 年度發表</button>
+    </div>
+</div>
+
+<div id="budgetPage" class="page">
+    <button onclick="switchPage('homePage')" style="width:100%; margin-bottom:15px; background:#eee;">← 返回首頁</button>
+    <div class="card">
+        <h2 id="budgetTitle">月份預算</h2>
+        <div id="sections">
+            <h4 style="margin:10px 0 5px; color:#6a1b9a;">💰 收入明細</h4>
+            <div id="list-inc"></div>
+            <button class="btn-add" onclick="addEntry('inc')">+ 新增收入</button>
+
+            <h4 style="margin:20px 0 5px; color:#c62828;">💸 固定支出</h4>
+            <div id="list-fix"></div>
+            <button class="btn-add" onclick="addEntry('fix')">+ 新增支出</button>
+
+            <h4 style="margin:20px 0 5px; color:#2e7d32;">🏦 強制儲蓄</h4>
+            <div id="list-sav"></div>
+            <button class="btn-add" onclick="addEntry('sav')">+ 新增儲蓄</button>
+        </div>
+        <div class="summary-box" id="balanceDisplay">當月可動支餘額: 0</div>
+    </div>
+</div>
+
+<script>
+    let db = JSON.parse(localStorage.getItem('finance_db')) || {};
+
+    function switchPage(p) {
+        document.querySelectorAll('.page').forEach(page => page.classList.remove('active'));
+        document.getElementById(p).classList.add('active');
+        if(p === 'budgetPage') renderBudget();
+    }
+
+    function handleMoneyInput(el) {
+        let val = el.value.replace(/\D/g, "");
+        el.value = val ? Number(val).toLocaleString() : "";
+        calculate();
+    }
+
+    function initData() {
+        let m = document.getElementById('globalMonth').value;
+        if(!db[m]) {
+            // 抓取上個月項目
+            let lastM = Object.keys(db).sort().pop();
+            db[m] = lastM ? JSON.parse(JSON.stringify(db[lastM])) : { inc:[], fix:[], sav:[], goal:0 };
+            // 金額重置
+            db[m].inc.forEach(i => i.v = 0);
+            db[m].fix.forEach(i => i.v = 0);
+            db[m].sav.forEach(i => i.v = 0);
+        }
+        document.getElementById('targetTotal').value = (db[m].goal || 0).toLocaleString();
+        calculate();
+    }
+
+    function addEntry(type) {
+        let m = document.getElementById('globalMonth').value;
+        db[m][type].push({ n: "", v: 0 });
+        renderBudget();
+    }
+
+    function renderBudget() {
+        let m = document.getElementById('globalMonth').value;
+        ['inc', 'fix', 'sav'].forEach(type => {
+            let container = document.getElementById('list-' + type);
+            container.innerHTML = "";
+            db[m][type].forEach((item, idx) => {
+                let div = document.createElement('div');
+                div.className = "btn-grid";
+                div.style.gridTemplateColumns = "1.5fr 1fr 40px";
+                div.style.marginBottom = "8px";
+                div.innerHTML = `
+                    <input type="text" value="${item.n}" placeholder="名稱" onchange="updateVal('${type}',${idx},'n',this.value)">
+                    <input type="text" class="num-input" value="${item.v.toLocaleString()}" oninput="handleMoneyInput(this); updateVal('${type}',${idx},'v',this.value)">
+                    <button onclick="removeEntry('${type}',${idx})" style="background:none; font-size:18px;">🗑️</button>
+                `;
+                container.appendChild(div);
+            });
+        });
+        calculate();
+    }
+
+    function updateVal(type, idx, key, val) {
+        let m = document.getElementById('globalMonth').value;
+        db[m][type][idx][key] = (key === 'v') ? parseInt(val.replace(/\D/g,"")) || 0 : val;
+        if(key === 'v') calculate();
+        save();
+    }
+
+    function removeEntry(type, idx) {
+        let m = document.getElementById('globalMonth').value;
+        db[m][type].splice(idx, 1);
+        renderBudget();
+    }
+
+    function calculate() {
+        let m = document.getElementById('globalMonth').value;
+        if(!db[m]) return;
+
+        let sum = (arr) => arr.reduce((a, b) => a + (b.v || 0), 0);
+        let i = sum(db[m].inc), f = sum(db[m].fix), s = sum(db[m].sav);
+        let bal = i - f - s;
+        
+        document.getElementById('balanceDisplay').innerText = `當月可動支餘額: $${bal.toLocaleString()}`;
+        
+        let goal = parseInt(document.getElementById('targetTotal').value.replace(/\D/g,"")) || 0;
+        db[m].goal = goal;
+        let rate = goal > 0 ? Math.min((s / goal) * 100, 100) : 0;
+        document.getElementById('mainProgress').style.width = rate + '%';
+        document.getElementById('progressText').innerText = `達成率: ${rate.toFixed(1)}%`;
+        save();
+    }
+
+    function save() { localStorage.setItem('finance_db', JSON.stringify(db)); }
+
+    window.onload = () => {
+        let d = new Date().toISOString().slice(0, 7);
+        document.getElementById('globalMonth').value = d;
+        initData();
+    };
+</script>
+</body>
+</html>
